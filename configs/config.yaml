@@ -1,10 +1,18 @@
 # Shared by both models: only `pe` (1d | 2d) may differ between runs.
 data:
   root: data
+  formulas_file: im2latex_formulas.lst
+  image_dir: images
+  splits:
+    train: im2latex_train.lst
+    validation: im2latex_validate.lst
+    test: im2latex_test.lst
   image_height: 64
   min_token_count: 5
   max_train_len: 150
   max_decode_len: 300
+  vocab_path: results/vocab.json
+  eda_path: results/data_eda.png
 
 model:
   pe: 2d            # 2d = [PE_row ; PE_col], 1d = PE(i*W' + j)

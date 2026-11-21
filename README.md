@@ -38,7 +38,7 @@ Dataset: [IM2LaTeX-100K](https://www.kaggle.com/datasets/shahrukhkhan/im2latex10
 
 ## Preprocessing summary
 
-Remove missing/blank rows, whitespace-tokenize formulas, build vocab from training tokens (min count 5; others become `<unk>`; plus `<bos>`, `<eos>`, `<pad>`), crop margins, resize to height 64 with aspect ratio kept, bucket-pad widths, scale to [0, 1].
+Remove blank formulas and rows whose image is missing, whitespace-tokenize formulas, and build the vocabulary from training tokens only (minimum count 5; other tokens map to `<unk>`; reserved `<pad>`, `<bos>`, `<eos>`, and `<unk>`). Crop near-white image margins, resize to height 64 with aspect ratio kept, pad image widths within batches (optionally using width buckets), and scale grayscale pixels to `[0, 1]`.
 
 ## Repository layout
 
@@ -73,18 +73,20 @@ pip install -r requirements.txt
 ### Data
 
 1. Download the dataset from the [Kaggle mirror](https://www.kaggle.com/datasets/shahrukhkhan/im2latex100k) (needs a Kaggle account; or `kaggle datasets download -d shahrukhkhan/im2latex100k`).
-2. Extract it into `data/` so the images and train/validation/test files sit under `data/`. Adjust paths in `configs/config.yaml` if the mirror's layout differs.
+2. Extract it under `data/`. The configured layout expects `data/images/`, `data/im2latex_formulas.lst`, and the three split manifests `im2latex_train.lst`, `im2latex_validate.lst`, and `im2latex_test.lst`. Split rows must contain an image ID and a zero-based line index into the formulas file. Image IDs may include an extension; otherwise `.png`, `.jpg`, `.jpeg`, and `.bmp` are tried.
+3. If the mirror uses different names or directories, update `data.formulas_file`, `data.image_dir`, and `data.splits` in `configs/config.yaml`.
 
 ### Run
 
 ```bash
 python -m pytest tests                                   # sanity tests
+python -m src.data.inspect --config configs/config.yaml  # audit, vocab, duplicates, EDA
 python scripts/train.py --config configs/config.yaml --pe 2d --seed 0
 python scripts/train.py --config configs/config.yaml --pe 1d --seed 0
 python scripts/evaluate.py --config configs/config.yaml --pe 2d --seed 0
 ```
 
-(`scripts/train.py` and `scripts/evaluate.py` are the planned entry points; they are not implemented yet.)
+The data audit reports skipped rows, split sizes, token-length statistics, train/test formula overlap, and the number of training formulas over the configured length limit. It writes the training-only vocabulary, a train/test duplicate CSV, and an EDA histogram figure under `results/`. `FormulaDataset` and `collate_formula_batch` in `src/data/` provide preprocessed image/token batches; `WidthBucketBatchSampler` is available to reduce width-padding waste. (`scripts/train.py` and `scripts/evaluate.py` are still planned entry points.)
 
 ## Team roles
 
