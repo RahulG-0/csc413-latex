@@ -1,0 +1,24 @@
+# Shared by both models: only `pe` (1d | 2d) may differ between runs.
+data:
+  root: data
+  image_height: 64
+  min_token_count: 5
+  max_train_len: 150
+  max_decode_len: 300
+
+model:
+  pe: 2d            # 2d = [PE_row ; PE_col], 1d = PE(i*W' + j)
+  d_model: 256
+  encoder_channels: [64, 128, 256]
+  decoder_layers: 3
+  num_heads: 8
+  ffn_dim: 1024
+  dropout: 0.1
+
+train:
+  epochs: 20
+  batch_size: 32
+  peak_lr: 3.0e-4
+  warmup_steps: 4000
+  seeds: [0, 1, 2]
+  out_dir: results
