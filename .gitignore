@@ -16,3 +16,4 @@ results/*
 *.pth
 *.ckpt
 kaggle.json
+.miopen_db/
