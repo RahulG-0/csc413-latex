@@ -7,10 +7,11 @@ PAD, BOS, EOS = 0, 1, 2
 VOCAB = 50
 
 
-def small_model(pe):
+def small_model(pe, conv_padding=True):
     return ImageToLatex(
         VOCAB, pe=pe, d_model=32, encoder_channels=(8, 16, 32),
         decoder_layers=2, num_heads=4, ffn_dim=64, dropout=0.0, pad_idx=PAD,
+        conv_padding=conv_padding,
     )
 
 
@@ -64,6 +65,57 @@ def test_overfits_tiny_batch(pe):
     torch.manual_seed(0)
     model = small_model(pe)
     imgs = torch.rand(4, 1, 32, 64)
+    seqs = torch.randint(3, VOCAB, (4, 6))
+    inp = torch.cat([torch.full((4, 1), BOS), seqs], 1)
+    tgt = torch.cat([seqs, torch.full((4, 1), EOS)], 1)
+    opt = torch.optim.Adam(model.parameters(), lr=3e-3)
+    loss_fn = torch.nn.CrossEntropyLoss(ignore_index=PAD)
+    first = last = None
+    for step in range(150):
+        loss = loss_fn(model(imgs, inp).reshape(-1, VOCAB), tgt.reshape(-1))
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        first = loss.item() if step == 0 else first
+        last = loss.item()
+    assert last < 0.3 * first
+
+
+def test_encoder_grid_shape_without_conv_padding():
+    enc = CNNEncoder((64, 128, 256), conv_padding=False)
+    out = enc(torch.zeros(2, 1, 64, 256))
+    assert out.shape == (2, 4, 28, 256)  # valid convs shrink the grid (vs 8x32 padded)
+    assert enc.min_input == 36
+
+
+def test_conv_padding_does_not_change_param_count():
+    n = lambda m: sum(p.numel() for p in m.parameters())
+    assert n(small_model("2d", True)) == n(small_model("2d", False))
+
+
+def test_mask_matches_grid_without_padding():
+    model = small_model("2d", conv_padding=False)
+    imgs = torch.rand(2, 1, 64, 128)
+    mask = torch.ones(2, 128, dtype=torch.bool)
+    mask[1, 80:] = False
+    memory, key_padding = model.encode(imgs, mask)
+    assert key_padding.shape == memory.shape[:2]
+    assert key_padding[0].sum() == 0 and key_padding[1].any()
+
+
+def test_narrow_images_without_padding_do_not_crash():
+    model = small_model("2d", conv_padding=False)
+    imgs = torch.rand(2, 1, 64, 20)  # narrower than the 36 px minimum
+    mask = torch.ones(2, 20, dtype=torch.bool)
+    toks = torch.randint(3, VOCAB, (2, 5))
+    logits = model(imgs, toks, mask)
+    assert logits.shape == (2, 5, VOCAB) and torch.isfinite(logits).all()
+
+
+def test_overfits_tiny_batch_without_conv_padding():
+    torch.manual_seed(0)
+    model = small_model("2d", conv_padding=False)
+    imgs = torch.rand(4, 1, 48, 80)
     seqs = torch.randint(3, VOCAB, (4, 6))
     inp = torch.cat([torch.full((4, 1), BOS), seqs], 1)
     tgt = torch.cat([seqs, torch.full((4, 1), EOS)], 1)

@@ -1,4 +1,7 @@
-"""Full image-to-LaTeX model. `pe` ('1d' | '2d') is the only ablated variable."""
+"""Full image-to-LaTeX model.
+
+Ablation switches: `pe` ('1d' | '2d') and `conv_padding` (True | False).
+"""
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -20,19 +23,28 @@ class ImageToLatex(nn.Module):
         ffn_dim: int = 1024,
         dropout: float = 0.1,
         pad_idx: int = 0,
+        conv_padding: bool = True,
     ):
         super().__init__()
         if encoder_channels[-1] != d_model:
             raise ValueError("last encoder channel count must equal d_model")
         self.pe_kind = pe
-        self.encoder = CNNEncoder(encoder_channels)
+        self.conv_padding = conv_padding
+        self.encoder = CNNEncoder(encoder_channels, conv_padding=conv_padding)
         self.grid_pe = make_grid_pe(pe)
         self.decoder = LatexDecoder(
             vocab_size, d_model, decoder_layers, num_heads, ffn_dim, dropout, pad_idx
         )
 
     @classmethod
-    def from_config(cls, cfg: dict, vocab_size: int, pad_idx: int = 0, pe: str | None = None):
+    def from_config(
+        cls,
+        cfg: dict,
+        vocab_size: int,
+        pad_idx: int = 0,
+        pe: str | None = None,
+        conv_padding: bool | None = None,
+    ):
         m = cfg["model"]
         return cls(
             vocab_size=vocab_size,
@@ -44,6 +56,7 @@ class ImageToLatex(nn.Module):
             ffn_dim=m["ffn_dim"],
             dropout=m["dropout"],
             pad_idx=pad_idx,
+            conv_padding=m.get("conv_padding", True) if conv_padding is None else conv_padding,
         )
 
     def encode(self, images: torch.Tensor, col_mask: torch.Tensor | None = None):
@@ -51,14 +64,23 @@ class ImageToLatex(nn.Module):
 
         col_mask: (B, W) bool, True for real (non-padded) image columns.
         """
+        h, w = images.shape[-2:]
+        need = self.encoder.min_input
+        if h < need:
+            raise ValueError(f"image height {h} is below the encoder minimum {need}")
+        if w < need:  # very narrow batch: right-pad with white so the encoder has enough width
+            extra = need - w
+            images = F.pad(images, (0, extra), value=1.0)
+            if col_mask is not None:
+                col_mask = F.pad(col_mask, (0, extra), value=False)
         grid = self.grid_pe(self.encoder(images))  # (B, H', W', d)
-        b, h, w, d = grid.shape
-        memory = grid.reshape(b, h * w, d)
+        b, gh, gw, d = grid.shape
+        memory = grid.reshape(b, gh * gw, d)
         if col_mask is None:
             return memory, None
-        valid = F.max_pool1d(col_mask[:, None].float(), self.encoder.stride)[:, 0] > 0  # (B, W')
-        valid = valid[:, :w]
-        key_padding = ~valid[:, None, :].expand(b, h, w).reshape(b, h * w)
+        valid = self.encoder.downsample_mask(col_mask)[:, :gw]  # (B, W')
+        valid[:, 0] |= ~valid.any(dim=1)  # never mask every key (very narrow images)
+        key_padding = ~valid[:, None, :].expand(b, gh, gw).reshape(b, gh * gw)
         return memory, key_padding
 
     def forward(self, images, tokens, col_mask=None):

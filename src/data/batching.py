@@ -47,6 +47,9 @@ def collate_formula_batch(
         "token_lengths": torch.tensor(
             [sequence.numel() for sequence in tokens], dtype=torch.long
         ),
+        "image_widths": torch.tensor(
+            [image.shape[2] for image in images], dtype=torch.long
+        ),
         "image_ids": [str(example["image_id"]) for example in examples],
         "formulas": [str(example["formula"]) for example in examples],
     }

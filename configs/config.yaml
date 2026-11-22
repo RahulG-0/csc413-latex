@@ -7,6 +7,13 @@ data:
     train: im2latex_train.lst
     validation: im2latex_validate.lst
     test: im2latex_test.lst
+  # format: auto picks "lst" if data/im2latex_formulas.lst exists, otherwise the Kaggle CSV mirror
+  format: auto
+  csv_image_dir: formula_images_processed/formula_images_processed
+  csv_splits:
+    train: im2latex_train.csv
+    validation: im2latex_validate.csv
+    test: im2latex_test.csv
   image_height: 64
   min_token_count: 5
   max_train_len: 150
@@ -16,6 +23,7 @@ data:
 
 model:
   pe: 2d            # 2d = [PE_row ; PE_col], 1d = PE(i*W' + j)
+  conv_padding: true  # false = valid (unpadded) 3x3 convs in the encoder
   d_model: 256
   encoder_channels: [64, 128, 256]
   decoder_layers: 3
@@ -28,5 +36,6 @@ train:
   batch_size: 32
   peak_lr: 3.0e-4
   warmup_steps: 4000
+  grad_clip: 1.0
   seeds: [0, 1, 2]
   out_dir: results

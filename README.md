@@ -54,6 +54,38 @@ data/            dataset goes here (git-ignored)
 results/         logs, checkpoints, tables, figures (git-ignored except .gitkeep)
 ```
 
+## Quickstart: from clone to a trained model
+
+```bash
+# 1. clone and enter the repo
+git clone https://github.com/RahulG-0/csc413-latex.git && cd csc413-latex
+
+# 2. environment (Python 3.10-3.12)
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt      # installs a default torch; for a GPU see "Training on a Windows + AMD GPU" / pytorch.org
+
+# 3. get the data (not in git): download the Kaggle IM2LaTeX-100K mirror and extract into data/
+#    kaggle datasets download -d shahrukhkhan/im2latex100k -p data --unzip
+#    expected: data/im2latex_{train,validate,test}.csv and data/formula_images_processed/formula_images_processed/*.png
+
+# 4. check everything works (about 30 s)
+python -m pytest -q
+
+# 5. smoke test on 64 formulas; loss should fall close to zero
+python scripts/train.py --pe 2d --subset 64 --epochs 30 --batch-size 16 --warmup-steps 50 --peak-lr 1e-3
+
+# 6. full training run for YOUR variant (pick one line, change --seed to 0, 1, 2 for the three seeds)
+python scripts/train.py --pe 2d --seed 0                      # Du:     2D PE, conv padding
+python scripts/train.py --pe 2d --no-conv-padding --seed 0    # Rahul:  2D PE, no conv padding
+python scripts/train.py --pe 1d --seed 0                      # Manvir: 1D PE, conv padding
+
+# 7. evaluate on the test split
+python scripts/evaluate.py --run-dir results/runs/2d_pad_seed0 --split test
+```
+
+Outputs land in `results/runs/<variant>_seed<N>/`: `metrics.jsonl` (per-epoch train/val loss and token accuracy), `best.pt` and `last.pt`, and after evaluation `eval_test.json` plus `predictions_test.jsonl`. The first run builds `results/vocab.json` from the full training split and caches image widths in `results/widths_cache.json`; everyone shares the same vocabulary logic. If a run is interrupted, add `--resume` to continue from `last.pt`. `results/` is git-ignored, so share finished `eval_test.json` files (not checkpoints) with whoever writes up the results.
+
 ## Setup
 
 ### GitHub Codespaces (recommended)
@@ -75,19 +107,54 @@ pip install -r requirements.txt
 1. Download the dataset from the [Kaggle mirror](https://www.kaggle.com/datasets/shahrukhkhan/im2latex100k) (needs a Kaggle account; or `kaggle datasets download -d shahrukhkhan/im2latex100k`).
 2. Extract it under `data/`. The configured layout expects `data/images/`, `data/im2latex_formulas.lst`, and the three split manifests `im2latex_train.lst`, `im2latex_validate.lst`, and `im2latex_test.lst`. Split rows must contain an image ID and a zero-based line index into the formulas file. Image IDs may include an extension; otherwise `.png`, `.jpg`, `.jpeg`, and `.bmp` are tried.
 3. If the mirror uses different names or directories, update `data.formulas_file`, `data.image_dir`, and `data.splits` in `configs/config.yaml`.
+4. The Kaggle mirror ships as CSVs (`im2latex_{train,validate,test}.csv` with `formula,image` columns) plus `formula_images_processed/formula_images_processed/*.png`. With `data.format: auto` (the default) the loader uses the `.lst` layout if `data/im2latex_formulas.lst` exists and the CSV layout otherwise (`data.csv_splits`, `data.csv_image_dir`). `data/` is git-ignored, so each person keeps their own copy.
 
 ### Run
 
 ```bash
 python -m pytest tests                                   # sanity tests
-python -m src.data.inspect --config configs/config.yaml  # audit, vocab, duplicates, EDA
-python scripts/train.py --config configs/config.yaml --pe 2d --seed 0
-python scripts/train.py --config configs/config.yaml --pe 1d --seed 0
-python scripts/evaluate.py --config configs/config.yaml --pe 2d --seed 0
+python -m src.data.inspect --config configs/config.yaml  # audit, vocab, duplicates, EDA (.lst layout)
+
+# train one variant (see "Model variants"); checkpoints and logs go to results/runs/<name>/
+python scripts/train.py --pe 2d --seed 0
+python scripts/train.py --pe 2d --no-conv-padding --seed 0
+python scripts/train.py --pe 1d --seed 0
+
+# quick smoke test (64 formulas, should overfit in a minute or two on a GPU)
+python scripts/train.py --pe 2d --subset 64 --epochs 30 --batch-size 16 --warmup-steps 50 --peak-lr 1e-3
+
+# evaluate a trained run on the test split (BLEU-4, edit distance, exact match)
+python scripts/evaluate.py --run-dir results/runs/2d_pad_seed0 --split test
 ```
 
-The data audit reports skipped rows, split sizes, token-length statistics, train/test formula overlap, and the number of training formulas over the configured length limit. It writes the training-only vocabulary, a train/test duplicate CSV, and an EDA histogram figure under `results/`. `FormulaDataset` and `collate_formula_batch` in `src/data/` provide preprocessed image/token batches; `WidthBucketBatchSampler` is available to reduce width-padding waste. (`scripts/train.py` and `scripts/evaluate.py` are still planned entry points.)
+Useful `train.py` flags: `--seed`, `--epochs`, `--batch-size`, `--subset N`, `--max-steps N`, `--resume`, `--amp` (bf16), `--num-workers`, `--data-root` (point at a fast local copy of `data/`).
 
+### Model variants
+
+The model (`src/models/`) has two switches; everything else is identical across runs and comes from `configs/config.yaml`.
+
+| Run name | Command | Positional encoding | Encoder conv layers |
+|---|---|---|---|
+| `2d_pad_seed*` | `--pe 2d` | 2D `[PE(row); PE(col)]` | 3x3 convs with padding (base model, 64x256 image -> 8x32 grid) |
+| `2d_nopad_seed*` | `--pe 2d --no-conv-padding` | 2D | valid 3x3 convs, no padding (64x256 -> 4x28 grid) |
+| `1d_pad_seed*` | `--pe 1d` | 1D `PE(i*W' + j)` | with padding |
+
+Padded image columns are always masked out of cross-attention. Training uses teacher forcing and cross-entropy (pad ignored), Adam with linear warm-up and inverse-sqrt decay, gradient clipping at 1.0, and keeps the checkpoint with the lowest validation loss.
+
+### Current work split
+
+| Person | Variant / area |
+|---|---|
+| George | dataset pipeline |
+| Du | base model: 2D PE with conv padding |
+| Rahul | 2D PE without conv padding |
+| Manvir | 1D PE model |
+
+### Training on a Windows + AMD GPU
+
+Native Windows ROCm hung inside MIOpen (conv/batch-norm) on an RX 9070 XT. WSL2 (Ubuntu 24.04) with ROCm 6.4 worked: create a venv there, `pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.4`, then replace `torch/lib/libhsa-runtime64.so` with `/opt/rocm/lib/libhsa-runtime64.so.1.*` so `torch.cuda.is_available()` is `True`. Reading images through `/mnt/c` is slow; copy `data/` into the WSL filesystem and pass `--data-root`.
+
+The data audit reports skipped rows, split sizes, token-length statistics, train/test formula overlap, and the number of training formulas over the configured length limit. It writes the training-only vocabulary, a train/test duplicate CSV, and an EDA histogram figure under `results/`. `FormulaDataset` and `collate_formula_batch` in `src/data/` provide preprocessed image/token batches; `WidthBucketBatchSampler` is available to reduce width-padding waste.
 ## Team roles
 
 | Role | Owner | Scope |
