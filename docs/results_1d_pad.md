@@ -73,6 +73,10 @@ Losses are per token. Validation token accuracy uses teacher forcing (receiving 
 | Precision & workers | Seed 0: `fp32`, `num_workers=0`; Seed 1 (from epoch 4) & Seed 2: `--amp` (`bf16`), `--num-workers 4` |
 | Runtime | Seed 0: ~2.75 hours (~495s/epoch); Seed 1 (epochs 4–20) & Seed 2: ~1.2–1.4 hours per seed (~212–255s/epoch) |
 
-## Notes
+## Reproducibility notes
 
 - **Pause / resume & precision:** Seed 0 ran uninterrupted in `fp32` (`num_workers=0`). Seed 1 paused during epoch 4 and resumed from the saved epoch 3 checkpoint (`last.pt`) with `--num-workers 4 --amp` (`bf16`); Seed 2 ran uninterrupted with `--num-workers 4 --amp` (`bf16`). All three seeds converged to nearly identical validation loss (`0.2535–0.2592`) and test metrics.
+
+## Source files
+
+- Training and test runs results/runs/1d_pad_seed0/, results/runs/1d_pad_seed1/, and results/runs/1d_pad_seed2/ each contain config.json, metrics.jsonl, eval_test.json, predictions_test.jsonl, best.pt, and last.pt.
