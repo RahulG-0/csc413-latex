@@ -12,7 +12,7 @@ import torch.nn.functional as F
 class ResBlock(nn.Module):
     """Two 3x3 conv layers with BatchNorm + ReLU, a 1x1 skip, then 2x2 max-pool."""
 
-    def __init__(self, in_ch: int, out_ch: int, padding: bool = True):
+    def __init__(self, in_ch: int, out_ch: int, padding: bool = True, pool_size: tuple[int, int] = (2, 2)):
         super().__init__()
         pad = 1 if padding else 0
         self.padding = padding
@@ -21,7 +21,7 @@ class ResBlock(nn.Module):
         self.conv2 = nn.Conv2d(out_ch, out_ch, 3, padding=pad, bias=False)
         self.bn2 = nn.BatchNorm2d(out_ch)
         self.skip = nn.Conv2d(in_ch, out_ch, 1, bias=False)
-        self.pool = nn.MaxPool2d(2)
+        self.pool = nn.MaxPool2d(pool_size)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = F.relu(self.bn1(self.conv1(x)))
@@ -34,19 +34,21 @@ class ResBlock(nn.Module):
 
 
 class CNNEncoder(nn.Module):
-    def __init__(self, channels=(64, 128, 256), in_channels: int = 1, conv_padding: bool = True):
+    def __init__(self, channels=(64, 128, 256), in_channels: int = 1, conv_padding: bool = True, pool_sizes: tuple[tuple[int, int], ...] | None = None, ):
         super().__init__()
         self.conv_padding = conv_padding
+        if pool_sizes is None:
+            pool_sizes = ((2, 2),) * len(channels)
         chans = [in_channels, *channels]
         self.blocks = nn.Sequential(
-            *[ResBlock(chans[i], chans[i + 1], conv_padding) for i in range(len(channels))]
+            *[ResBlock(chans[i], chans[i + 1], conv_padding, pool_sizes[i]) for i in range(len(channels))]
         )
         self.out_dim = channels[-1]
-        # Smallest input side that still yields a >=1 cell grid.
-        need = 1
-        for _ in channels:
-            need = 2 * need + (0 if conv_padding else 4)
-        self.min_input = need
+        need_h, need_w = 1, 1
+        for ph, pw in reversed(pool_sizes):
+            need_h = ph * need_h + (0 if conv_padding else 4)
+            need_w = pw * need_w + (0 if conv_padding else 4)
+        self.min_input = max(need_h, need_w)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         feats = self.blocks(x)  # (B, d, H', W')

@@ -34,6 +34,7 @@ def parse_args(argv=None):
     p.add_argument("--data-root", default=None, help="override data.root (e.g. a fast local copy)")
     p.add_argument("--resume", action="store_true", help="continue from last.pt if present")
     p.add_argument("--log-every", type=int, default=100)
+    p.add_argument("--asym-pool", action="store_true", help="use 1x2 pooling in final encoder block (keeps 16 vertical rows instead of 8)")
     return p.parse_args(argv)
 
 

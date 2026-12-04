@@ -48,8 +48,9 @@ def get_device(name: str | None = None) -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def run_name(pe: str, conv_padding: bool, seed: int) -> str:
-    return f"{pe}_{'pad' if conv_padding else 'nopad'}_seed{seed}"
+def run_name(pe: str, conv_padding: bool, seed: int, asym_pool: bool = False) -> str:
+    suffix = "_asym" if asym_pool else ""
+    return f"{pe}_{'pad' if conv_padding else 'nopad'}{suffix}_seed{seed}"
 
 
 def lr_factor(step: int, warmup: int) -> float:
@@ -204,6 +205,9 @@ def train(args) -> Path:
         args.num_workers, cfg["data"]["max_train_len"],
     )
 
+    asym_pool = getattr(args, "asym_pool", False)
+    if asym_pool:
+        cfg["model"]["pool_sizes"] = [[2, 2], [2, 2], [1, 2]]
     model = ImageToLatex.from_config(
         cfg, len(vocab.tokens), pad_idx=vocab.pad_id, pe=args.pe,
         conv_padding=args.conv_padding,
@@ -212,7 +216,7 @@ def train(args) -> Path:
     optimizer = torch.optim.Adam(model.parameters(), lr=peak_lr)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: lr_factor(s, warmup))
 
-    name = run_name(args.pe, args.conv_padding, args.seed)
+    name = run_name(args.pe, args.conv_padding, args.seed, asym_pool=asym_pool)
     run_dir = Path(tcfg["out_dir"]) / "runs" / name
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.json").write_text(json.dumps({"cfg": cfg, "args": vars(args)}, indent=2))

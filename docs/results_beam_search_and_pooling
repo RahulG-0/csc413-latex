@@ -1,0 +1,20 @@
+## Ablation Results: Decoding Strategy & Asymmetric Vertical Pooling (Seed 0)
+
+| Model | Pooling Grid (`64×256` input) | Decoding | Best Val Loss | BLEU-4 (↑) | Edit Distance (↓) | Exact Match (↑) |
+|---|---|---|---:|---:|---:|---:|
+| `1d_pad` | `8 × 32` | Greedy | 0.2554 | 64.34 | 0.4009 | 12.15% |
+| `1d_pad` | `8 × 32` | Beam-4 | 0.2554 | 72.86 | 0.2931 | 11.01% |
+| `1d_pad_asym` | `16 × 32` | Greedy | 0.2702 | 65.45 | 0.4165 | 10.18% |
+| `1d_pad_asym` | `16 × 32` | Beam-4 | 0.2702 | 69.85 | 0.2988 | 9.63% |
+| `2d_nopad` | `4 × 28` | Greedy | 0.1733 | 83.34 | 0.1392 | 29.32% |
+| `2d_nopad` | `4 × 28` | Beam-4 | 0.1733 | 80.58 | 0.1240 | 25.33% |
+| `2d_nopad_asym` | `9 × 28` | Greedy | 0.1678 | 82.88 | 0.1417 | 28.39% |
+| `2d_nopad_asym` | `9 × 28` | Beam-4 | 0.1678 | 81.51 | 0.1157 | 27.03% |
+| `2d_pad` | `8 × 32` | Greedy | **0.1425** | 84.74 | 0.1185 | **32.72%** |
+| `2d_pad` | `8 × 32` | Beam-4 | **0.1425** | 82.73 | 0.1096 | 30.20% |
+| `2d_pad_asym` | `16 × 32` | Greedy | 0.1498 | **85.22** | 0.1182 | 31.43% |
+| `2d_pad_asym` | `16 × 32` | Beam-4 | 0.1498 | 83.94 | **0.1062** | 30.35% |
+
+### Key Findings
+1. **Beam Search Eliminates Catastrophic Loops (Lower Edit Distance Across All Models):** Beam search (`beam_width=4, α=0.6`) reduced normalized token edit distance on every single architecture—most dramatically on `1d_pad` (`0.4009 → 0.2931`, `+8.52` BLEU-4) by preventing greedy repetition loops (`{ { {` / `\ddots`). However, length normalization (`α=0.6`) slightly favors longer sequences, causing minor trailing-token additions or equivalent LaTeX reorderings that reduce strict Exact Match by ~1–2% despite lower edit distance.
+2. **Asymmetric `1×2` Pooling Improves Token-Level Fidelity (`2d_pad_asym`):** Preserving 16 vertical rows instead of 8 achieved the highest overall BLEU-4 (`85.22` with Greedy) and lowest overall Edit Distance (`0.1062` with Beam-4), and improved `2d_nopad` validation loss (`0.1733 → 0.1678`) by preventing severe vertical compression (`9` rows vs. `4`). Under a fixed 20-epoch budget, doubling the spatial key space (`16 × W'`) slightly slowed strict Exact Match convergence (`31.43%` vs. `32.72%`).

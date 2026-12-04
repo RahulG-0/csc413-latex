@@ -30,6 +30,8 @@ def main(argv=None):
     p.add_argument("--num-workers", type=int, default=4)
     p.add_argument("--device", default=None)
     p.add_argument("--data-root", default=None)
+    p.add_argument("--beam-width", type=int, default=1, help="1 = greedy decoding, >1 = beam search")
+    p.add_argument("--length-penalty", type=float, default=0.6, help="length normalization exponent for beam search")
     args = p.parse_args(argv)
 
     run_dir = Path(args.run_dir)
@@ -60,9 +62,20 @@ def main(argv=None):
     for batch in loader:
         images = batch["images"].to(device)
         mask = make_col_mask(batch["image_widths"].to(device), images.shape[-1])
-        out = model.greedy_decode(
-            images, vocab.bos_id, vocab.eos_id, cfg["data"]["max_decode_len"], mask
-        )
+        if args.beam_width > 1:
+            out = model.beam_decode(
+                images,
+                vocab.bos_id,
+                vocab.eos_id,
+                beam_width=args.beam_width,
+                max_len=cfg["data"]["max_decode_len"],
+                length_penalty=args.length_penalty,
+                col_mask=mask,
+            )
+        else:
+            out = model.greedy_decode(
+                images, vocab.bos_id, vocab.eos_id, cfg["data"]["max_decode_len"], mask
+            )
         for image_id, seq in zip(batch["image_ids"], out.tolist()):
             if vocab.eos_id in seq:
                 seq = seq[: seq.index(vocab.eos_id)]
@@ -83,10 +96,12 @@ def main(argv=None):
         if long_idx else None,
     }
     print(json.dumps(metrics, indent=2))
-    (run_dir / f"eval_{args.split}.json").write_text(json.dumps(metrics, indent=2))
-    with (run_dir / f"predictions_{args.split}.jsonl").open("w", encoding="utf-8") as handle:
+    tag = f"{args.split}_beam{args.beam_width}" if args.beam_width > 1 else args.split
+    (run_dir / f"eval_{tag}.json").write_text(json.dumps(metrics, indent=2))
+    with (run_dir / f"predictions_{tag}.jsonl").open("w", encoding="utf-8") as handle:
         for image_id, pred, ref in zip(ids, preds, refs):
             handle.write(json.dumps({"image": image_id, "pred": " ".join(pred), "ref": " ".join(ref)}) + "\n")
+
 
 
 if __name__ == "__main__":
