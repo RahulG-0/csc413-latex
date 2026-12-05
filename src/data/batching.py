@@ -13,6 +13,7 @@ from torch.utils.data import Sampler
 def collate_formula_batch(
     examples: Sequence[dict[str, object]],
     pad_id: int,
+    width_multiple: int = 1,
 ) -> dict[str, object]:
     if not examples:
         raise ValueError("Cannot collate an empty batch")
@@ -30,6 +31,9 @@ def collate_formula_batch(
         raise ValueError("Images must have matching heights and shape [1, H, W]")
 
     max_width = max(image.shape[2] for image in images)
+    # Rounding up limits the number of distinct input shapes (each new shape costs a
+    # kernel search on AMD GPUs). The extra columns are masked via image_widths.
+    max_width = math.ceil(max_width / width_multiple) * width_multiple
     max_tokens = max(sequence.numel() for sequence in tokens)
     batch_images = images[0].new_full(
         (len(images), 1, image_height, max_width), 1.0

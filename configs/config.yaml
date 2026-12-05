@@ -15,6 +15,7 @@ data:
     validation: im2latex_validate.csv
     test: im2latex_test.csv
   image_height: 64
+  pad_width_multiple: 64  # pad each batch width up to a multiple of this
   min_token_count: 5
   max_train_len: 150
   max_decode_len: 300

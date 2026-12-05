@@ -6,7 +6,9 @@ Writes eval_<split>.json (metrics) and predictions_<split>.jsonl next to the che
 """
 import argparse
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,6 +36,10 @@ def main(argv=None):
 
     run_dir = Path(args.run_dir)
     device = get_device(args.device)
+    # Same optional memory cap as training: under WSL + ROCm a full card hangs.
+    fraction = os.environ.get("GPU_MEM_FRACTION")
+    if fraction and device.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(float(fraction))
     ckpt = torch.load(run_dir / args.checkpoint, map_location=device, weights_only=False)
     cfg, train_args = ckpt["cfg"], ckpt["args"]
     if args.data_root:
@@ -57,7 +63,10 @@ def main(argv=None):
     by_id = {r.image_id: r for r in split_records}
 
     preds, refs, ids = [], [], []
-    for batch in loader:
+    start = time.time()
+    for index, batch in enumerate(loader, 1):
+        if index % 10 == 0:
+            print(f"batch {index}/{len(loader)} ({time.time() - start:.0f}s)", flush=True)
         images = batch["images"].to(device)
         mask = make_col_mask(batch["image_widths"].to(device), images.shape[-1])
         out = model.greedy_decode(

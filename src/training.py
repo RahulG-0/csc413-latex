@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import time
 from functools import partial
@@ -120,7 +121,11 @@ def make_loader(
     return DataLoader(
         dataset,
         batch_sampler=sampler,
-        collate_fn=partial(collate_formula_batch, pad_id=vocab.pad_id),
+        collate_fn=partial(
+            collate_formula_batch,
+            pad_id=vocab.pad_id,
+            width_multiple=cfg["data"].get("pad_width_multiple", 1),
+        ),
         num_workers=num_workers,
         persistent_workers=num_workers > 0,
     )
@@ -185,6 +190,11 @@ def train(args) -> Path:
     warmup = args.warmup_steps or tcfg["warmup_steps"]
     peak_lr = args.peak_lr or tcfg["peak_lr"]
     device = get_device(args.device)
+    # Optional cap (e.g. 0.75) on PyTorch's share of GPU memory. Under WSL + ROCm a full
+    # card hangs instead of raising, so the allocator must release its cache well before that.
+    fraction = os.environ.get("GPU_MEM_FRACTION")
+    if fraction and device.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(float(fraction))
     set_seed(args.seed)
 
     records, summaries = load_all_splits(cfg["data"])
