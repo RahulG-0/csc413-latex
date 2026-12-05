@@ -42,6 +42,37 @@ def test_1d_pe_vertical_neighbours_are_W_apart():
     assert torch.equal(pe[0, 1], flat[1])
 
 
+def test_1d_pe_uses_each_images_own_width():
+    h, w, d = 3, 6, 16
+    pe = GridPE1D()(torch.zeros(2, h, w, d), torch.tensor([6, 4]))
+    alone = GridPE1D()(torch.zeros(1, h, 4, d))[0]  # the 4-wide image with no padding
+    assert torch.equal(pe[1, :, :4], alone)  # row 1 starts at k = 1*4, not 1*6
+    assert torch.equal(pe[0], GridPE1D()(torch.zeros(1, h, w, d))[0])
+
+
+@pytest.mark.parametrize("pe", ["1d", "2d"])
+def test_encoding_does_not_depend_on_batch_padding(pe):
+    torch.manual_seed(0)
+    model = small_model(pe).eval()
+    img = torch.rand(1, 1, 64, 96)
+    memory_alone, _ = model.encode(img, torch.ones(1, 96, dtype=torch.bool))
+    # the same image padded with white to 160 px, next to a wider image
+    padded = torch.ones(2, 1, 64, 160)
+    padded[0, :, :, :96] = img[0]
+    padded[1] = torch.rand(1, 64, 160)
+    mask = torch.ones(2, 160, dtype=torch.bool)
+    mask[0, 96:] = False
+    memory_batch, key_padding = model.encode(padded, mask)
+    gh = 8
+    alone = memory_alone[0].reshape(gh, -1, memory_alone.shape[-1])
+    batched = memory_batch[0].reshape(gh, -1, memory_batch.shape[-1])
+    valid = int((~key_padding[0]).reshape(gh, -1)[0].sum())
+    # Columns next to the padding see white pixels through the convs, so compare the
+    # interior columns, whose receptive field lies inside the real image.
+    cols = slice(0, valid - 3)
+    assert torch.allclose(alone[:, cols], batched[:, cols], atol=1e-5)
+
+
 def test_param_counts_identical():
     n = lambda m: sum(p.numel() for p in m.parameters())
     assert n(small_model("1d")) == n(small_model("2d"))

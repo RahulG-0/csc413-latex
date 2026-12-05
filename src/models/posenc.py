@@ -2,7 +2,7 @@
 
 The only component that differs between the two models in the ablation:
   - GridPE2D: [PE_{d/2}(row) ; PE_{d/2}(col)]
-  - GridPE1D: PE_d(k) with k = row * W' + col   (grid flattened row by row)
+  - GridPE1D: PE_d(k) with k = row * w_i + col  (each image's own grid flattened row by row)
 """
 import math
 
@@ -42,11 +42,21 @@ class GridPE2D(nn.Module):
 
 
 class GridPE1D(nn.Module):
-    """Adds PE_d(k), k = row * W + col, to a (B, H, W, d) feature grid."""
+    """Adds PE_d(k), k = row * w_i + col, to a (B, H, W, d) feature grid.
 
-    def forward(self, grid: torch.Tensor) -> torch.Tensor:
-        _, h, w, d = grid.shape
-        k = torch.arange(h * w, device=grid.device).view(h, w)
+    w_i is each image's own (unpadded) grid width, so an image gets the same positions
+    whatever it is batched with. Without `widths`, every image is assumed to fill the
+    grid (w_i = W). Padded columns get overlapping positions but are masked out of
+    cross-attention.
+    """
+
+    def forward(self, grid: torch.Tensor, widths: torch.Tensor | None = None) -> torch.Tensor:
+        b, h, w, d = grid.shape
+        if widths is None:
+            widths = torch.full((b,), w, device=grid.device, dtype=torch.long)
+        rows = torch.arange(h, device=grid.device)[None, :, None]
+        cols = torch.arange(w, device=grid.device)[None, None, :]
+        k = rows * widths.to(grid.device, torch.long)[:, None, None] + cols  # (B, H, W)
         return grid + sinusoidal(k, d).to(grid.dtype)
 
 

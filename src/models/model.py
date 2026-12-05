@@ -73,13 +73,21 @@ class ImageToLatex(nn.Module):
             images = F.pad(images, (0, extra), value=1.0)
             if col_mask is not None:
                 col_mask = F.pad(col_mask, (0, extra), value=False)
-        grid = self.grid_pe(self.encoder(images))  # (B, H', W', d)
-        b, gh, gw, d = grid.shape
+        feats = self.encoder(images)  # (B, H', W', d)
+        b, gh, gw, d = feats.shape
+        valid = None
+        if col_mask is not None:
+            valid = self.encoder.downsample_mask(col_mask)[:, :gw]  # (B, W')
+            valid[:, 0] |= ~valid.any(dim=1)  # never mask every key (very narrow images)
+        if self.pe_kind == "1d":
+            # Flatten each image by its own grid width, not the padded batch width.
+            widths = valid.sum(dim=1) if valid is not None else None
+            grid = self.grid_pe(feats, widths)
+        else:
+            grid = self.grid_pe(feats)
         memory = grid.reshape(b, gh * gw, d)
-        if col_mask is None:
+        if valid is None:
             return memory, None
-        valid = self.encoder.downsample_mask(col_mask)[:, :gw]  # (B, W')
-        valid[:, 0] |= ~valid.any(dim=1)  # never mask every key (very narrow images)
         key_padding = ~valid[:, None, :].expand(b, gh, gw).reshape(b, gh * gw)
         return memory, key_padding
 
