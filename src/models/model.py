@@ -152,7 +152,7 @@ class ImageToLatex(nn.Module):
                 for score, tokens in candidates[:beam_width]:
                     if tokens[-1] == eos_idx:
                         seq_no_special = tokens[1:-1]
-                        seq_len = max(len(seq_no_special), 1)
+                        seq_len = len(tokens) - 1
                         norm_score = score / (seq_len ** length_penalty)
                         finished.append((norm_score, seq_no_special))
                     else:
