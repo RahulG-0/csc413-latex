@@ -22,6 +22,11 @@ def parse_args(argv=None):
     p.add_argument("--conv-padding", action=argparse.BooleanOptionalAction, default=True,
                    help="zero-pad the 3x3 conv layers of the encoder (default: on)")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--asym-pool", action="store_true", help="retain twice as many CNN grid rows")
+    p.add_argument("--encoder-self-attention", action="store_true")
+    p.add_argument("--init-checkpoint", type=Path, help="initialize model weights and start a new optimizer")
+    p.add_argument("--checkpoint-encoder-width", type=int, default=0,
+                   help="recompute CNN activations above this padded image width; 0 disables it")
     p.add_argument("--epochs", type=int, default=None, help="override train.epochs")
     p.add_argument("--batch-size", type=int, default=None, help="override train.batch_size")
     p.add_argument("--warmup-steps", type=int, default=None, help="override train.warmup_steps")
