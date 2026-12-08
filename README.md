@@ -45,6 +45,7 @@ Remove blank formulas and rows whose image is missing, whitespace-tokenize formu
 ```
 .devcontainer/   Codespaces / dev container config
 configs/         shared config (splits, vocab, hyperparameters) used by both models
+latex-template/  NeurIPS 2026 template and project paper (paper.tex)
 src/data/        loading, tokenization, vocab, image preprocessing, batching   (George)
 src/models/      CNN encoder, positional encodings, Transformer decoder        (Manvir, Rahul)
 src/eval/        decoding, metrics, per-structure subsets, visualizations      (Du)
