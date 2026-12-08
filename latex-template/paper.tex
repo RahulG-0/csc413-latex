@@ -1,0 +1,630 @@
+\documentclass{article}
+\usepackage[preprint]{neurips_2026}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{graphicx}
+\usepackage{microtype}
+
+\title{Does Layout Matter? Isolating the Effect of 2D Positional Encoding on Image-to-\LaTeX{} Recognition}
+
+\author{%
+  Rahul Guru Kiran, Du Cheng, Manvir Khosa, and George Ghobros \\
+  University of Toronto Mississauga
+}
+
+\begin{document}
+\maketitle
+
+% Draft based on repository code and experiment summaries. Verify the reported
+% results against the original run artifacts before submission.
+\begin{abstract}
+Mathematical notation uses spatial relationships that must be recovered when
+converting an image of a formula into \LaTeX{}. We examine whether explicitly
+encoding the row and column of image features helps this task. Our models use a
+convolutional encoder and a Transformer decoder, with either a two-dimensional
+positional encoding or a one-dimensional encoding of the flattened feature
+grid. On 10,284 cleaned test formulas, the recorded padded 2D run achieved
+30.52\% exact token match, while three fixed 1D runs averaged 13.81\%. The 2D
+result is from one seed and the run setups differ, so this comparison alone
+does not establish the isolated effect of positional encoding.
+\end{abstract}
+
+\section{Introduction}
+
+Images of mathematical formulas cannot be directly edited as \LaTeX{} source.
+Image-to-\LaTeX{} recognition addresses this problem by generating a token
+sequence from an image. The task requires interpreting spatial relationships:
+for example, superscripts and subscripts occupy different positions relative
+to the baseline.
+
+We study a convolutional neural network (CNN) encoder and a Transformer decoder
+that produces \LaTeX{} tokens autoregressively. Our input is a grayscale image
+of a printed formula, and our output is a variable-length token sequence. We
+compare a model that encodes feature-grid rows and columns separately with a
+baseline that assigns positions to the flattened grid. The experimental
+question is whether the 2D representation improves recognition relative to
+the 1D representation. We also examine an additional 2D variant without
+convolution padding; this changes the feature grid and is not an isolated
+comparison of positional encodings.
+
+Recovering source markup is different from recognizing a sequence of isolated
+characters. A fraction, for example, has a numerator and denominator at
+different vertical positions, while its \LaTeX{} representation is a linear
+sequence. The model must generate structural commands and delimiters as well
+as visible symbols. A prediction can consequently contain many correct
+tokens but still fail to represent the complete expression.
+
+Our study focuses on a particular representation choice rather than a new
+recognition system. Both main variants preserve a spatial grid until image
+features are supplied to the decoder. Their difference is the positional
+information added to those features: a single index for the 1D baseline
+versus separate row and column information for the 2D variant. We evaluate
+whole-formula exact match alongside token-level similarity measures, and
+examine performance by reference length. Because the available runs do not
+all share the same execution setup, we distinguish observed score differences
+from a causal conclusion about positional encoding.
+
+\section{Background and related work}
+
+\citet{deng2017} introduced the IM2LaTeX-100K dataset and an image-to-markup
+model that applies a CNN to form an image feature grid. Recurrent row encoders
+add spatial context to that grid, and a recurrent decoder generates markup
+using visual attention. Their coarse-to-fine attention selects a region before
+applying finer attention, reducing attention computation. Our model instead
+adds fixed position-dependent vectors to the CNN grid and uses a Transformer
+decoder.
+
+\citet{wang2020} also translate formula images to \LaTeX{}. They add a 2D
+positional encoding to CNN features and use an attention-based LSTM decoder.
+Their training combines token-level maximum likelihood with a subsequent
+sequence-level objective. Our comparison instead keeps the decoder and
+training objective fixed between the padded 1D and 2D model architectures
+and varies the image-feature positional encoding. The recorded runs differ in
+other aspects of their execution, however, as discussed in Section~\ref{sec:discussion}.
+
+The Transformer architecture uses attention for sequence transduction
+\citep{vaswani2017}. In our decoder, causal self-attention operates on the
+generated token prefix, while cross-attention uses features from the image
+encoder. Positional encodings provide position-dependent information to
+these attention-based components.
+
+For image features, flattening the grid to assign a 1D position makes the
+distance between vertically adjacent cells depend on the grid width. A 2D
+encoding instead represents row and column separately. This distinction
+motivates our comparison, but it does not by itself establish which encoding
+will perform better.
+
+The grid also differs from the decoder's token sequence. Image features
+describe regions of a 2D input, but the decoder predicts a 1D ordered output.
+Cross-attention allows each output position to use information from the
+image grid, while causal self-attention limits the token context to the
+current prefix. Image positions and token positions therefore serve different
+roles: the former identify locations in the input, while the latter identify
+locations in the output sequence.
+
+% Incorporate any additional related work requested in the proposal feedback.
+
+\section{Data}
+
+We use the IM2LaTeX-100K dataset introduced by \citet{deng2017}, accessed
+through its Kaggle mirror.\footnote{\url{https://www.kaggle.com/datasets/shahrukhkhan/im2latex100k}}
+The recorded experiments use the mirror's training, validation, and test
+splits. The run summaries report 75,275 training, 8,370 validation, and
+10,284 test examples after initial cleaning. Training and validation exclude
+formulas longer than 150 tokens; the test set retains them, including 356
+formulas above that limit.
+
+The CSV loader discards rows without a formula or image identifier, and rows
+whose image file is missing. Formulas are split on whitespace. The vocabulary
+is built from the full training split using a minimum token frequency of five;
+it includes padding, beginning-of-sequence, end-of-sequence, and unknown-token
+symbols. The documented runs use a vocabulary of 437 tokens.
+
+Training-only vocabulary construction avoids selecting tokens using validation
+or test frequency. Tokens absent from the vocabulary are mapped to the
+unknown symbol for the decoder input and target. The original reference
+tokens are retained for test comparison, so an unknown target token can
+prevent a prediction from matching that reference exactly. This is a
+limitation of the chosen vocabulary as well as a property of the model.
+
+Images are converted to grayscale, cropped to remove near-white margins, and
+resized to a height of 64 pixels while preserving aspect ratio. Pixel values
+are scaled to $[0,1]$. Images are padded with white pixels to a common batch
+width, and padded columns are masked in decoder cross-attention. The padded
+2D run rounded training batch widths to multiples of 64, but used the
+per-batch maximum for validation and test. The fixed 1D run summary reports
+rounding batch widths to multiples of 64.
+
+The preprocessing implementation computes the difference from a white
+background and uses a threshold of eight intensity levels to determine the
+crop. If no non-white bounding box is found, the image is resized without a
+crop. Its width is then scaled in proportion to its original aspect ratio.
+Batching groups images with similar estimated widths to reduce padding; the
+column mask is computed from the actual resized widths. Padding is not
+treated as an additional part of the formula when the decoder attends to
+the feature grid.
+
+The recorded test set contains 1,421 formulas of 1--30 tokens, 4,341 of
+31--60 tokens, 2,526 of 61--90 tokens, and 1,640 of 91--150 tokens. The
+remaining 356 exceed 150 tokens. Longer sequences require more token
+predictions to be correct for an exact match, which motivates reporting
+performance by reference length.
+
+The proposal's preliminary dataset exploration also reported that 81\% of
+training formulas contain a subscript, 78\% contain a superscript, and 47\%
+contain a fraction. These categories overlap: a single expression can
+contribute to more than one count. The proposal reported that 3.1\% contain
+none of those three constructs. These figures suggest that vertical layout
+is common in the source data, but they have not been independently
+recomputed for the data used in the reported runs. In particular, they
+describe the training set and do not establish the model's performance for
+any of the corresponding test subsets.
+
+The project proposal's preliminary analysis reported 83 test formulas also
+present in the training split. This count has not been independently checked
+against the data used for the reported runs, and the results below have not
+been recomputed after removing overlap.
+
+Overlap matters because the evaluation question is performance on held-out
+examples. When an identical formula appears in both splits, a correct
+prediction may reflect recognition of a recurring expression rather than
+generalization to a new one. Reporting both the complete test split and the
+subset without exact formula overlap would show the sensitivity of the score
+to this issue. The preliminary count alone does not determine the size or
+direction of the effect on any particular model.
+
+% Verify the proposal's overlap count against the experiment data before submission.
+
+\section{Model architecture}
+\label{sec:model}
+
+Figure~\ref{fig:architecture} shows the processing path shared by the model
+variants. The encoder contains three residual blocks with 64, 128, and 256 output
+channels. Each block has two $3 \times 3$ convolutions with batch
+normalization, a $1 \times 1$ skip projection, and $2 \times 2$ max-pooling.
+The skip projection follows the residual-learning design of
+\citet{he2016}: the transformed input is added to the convolutional branch
+before the final activation and pooling.
+With convolution padding, a $64 \times 256$ image produces an $8 \times 32$
+grid of 256-dimensional features. With valid convolutions, the corresponding
+grid is $4 \times 28$.
+
+For the padded 2D and fixed 1D models, the encoder and decoder architecture
+are the same, but the image-feature positional encoding differs. Let $i$ and
+$j$ denote a grid cell's row and column, and let $w$ be the image's own
+feature-grid width. The 1D baseline assigns position $iw+j$ to the cell.
+The 2D model concatenates separate sinusoidal encodings of $i$ and $j$, each
+occupying half of the 256 dimensions. Both encodings are fixed rather than
+learned. Using the individual image width in the 1D encoding prevents its
+positions from changing with the width of other images in the batch.
+
+More precisely, for an even encoding dimension $D$, position $p$, and
+dimension-pair index $m$, the fixed encoding is
+\begin{equation}
+  \mathrm{PE}_{D}(p)_{2m} =
+  \sin\!\left(p/10000^{2m/D}\right), \qquad
+  \mathrm{PE}_{D}(p)_{2m+1} =
+  \cos\!\left(p/10000^{2m/D}\right).
+  \label{eq:sinusoidal}
+\end{equation}
+For a grid vector $\mathbf{v}_{ij} \in \mathbb{R}^{256}$, the padded 1D
+model adds $\mathrm{PE}_{256}(iw+j)$, whereas the 2D model adds
+$[\mathrm{PE}_{128}(i);\,\mathrm{PE}_{128}(j)]$. The resulting vectors have
+the same dimension and neither encoding introduces trainable parameters.
+In both cases the grid is flattened before it is passed to the decoder.
+
+An earlier version of the 1D implementation used the padded batch width in
+place of $w$. Thus the index assigned to a real cell below the first row
+could change when that image was grouped with a wider image. The fixed runs
+use each image's valid grid width instead. The 2D row and column indices do
+not require the same flattening width. This correction is important to
+interpreting the 1D results; the earlier and fixed runs should not be treated
+as interchangeable.
+
+The decoder has three Transformer decoder layers, eight attention heads, a
+256-dimensional model representation, a 1,024-dimensional feed-forward
+layer, and dropout of 0.1. It embeds the input tokens, adds sinusoidal token
+positions, and uses causal self-attention and cross-attention to the image
+grid to predict the next token. The documented models have 4,570,677
+parameters with a 437-token vocabulary.
+
+For the configuration with 437 vocabulary entries, the current
+implementation has the parameter breakdown in Table~\ref{tab:parameters}.
+The token embedding and output projection are both part of the decoder;
+their sizes depend on the vocabulary. The positional encoding contributes
+no trainable weights. Consequently, changing between the two positional
+encodings does not itself increase the number of learned parameters.
+
+\begin{table}[t]
+  \caption{Trainable parameter counts for the current model implementation
+  with a vocabulary of 437 tokens. The decoder total includes its token
+  embedding and output projection.}
+  \label{tab:parameters}
+  \centering
+  \begin{tabular}{lr}
+    \toprule
+    Component & Parameters \\
+    \midrule
+    CNN encoder & 1,186,176 \\
+    Image positional encoding & 0 \\
+    Transformer decoder and token layers & 3,384,501 \\
+    \quad Token embedding, included in decoder & 111,872 \\
+    \quad Output projection, included in decoder & 112,309 \\
+    \midrule
+    Total & 4,570,677 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Training.}
+The documented runs use teacher forcing and cross-entropy loss, ignoring
+padding tokens. They use Adam with a peak learning rate of $3 \times 10^{-4}$,
+4,000 linear warm-up steps followed by inverse-square-root decay, and gradient
+clipping at 1.0. Training uses a batch size of 32 for 20 epochs; checkpoints
+are selected using validation loss. The fixed 1D runs use seeds 0, 1, and 2;
+the reported padded 2D and unpadded 2D runs each use seed 0.
+
+During teacher forcing, the target prefix is supplied to the decoder while
+it predicts the next token. If $y_t$ is the reference token at position $t$
+and $x$ is its image, the per-example objective is the sum of
+$-\log p_{\theta}(y_t\mid y_{<t},x)$ over non-padding positions. In
+contrast, inference uses the model's own previously generated tokens.
+Validation loss measures prediction under the reference prefix, whereas
+greedy test decoding measures a complete generated sequence; the two should
+not be interpreted as the same evaluation.
+
+For optimizer step $s$ and warm-up length $S=4000$, the documented learning
+rate is the peak rate multiplied by
+$\min(s/S,\sqrt{S/s})$. It therefore increases linearly during warm-up and
+decreases with the inverse square root of the step afterwards. Gradient
+clipping limits the norm to 1.0. The best validation-loss checkpoint is
+used for evaluation rather than assuming that the final epoch is always best.
+
+The padded 2D run summary reports BF16 mixed precision with FP32 batch
+normalization, PyTorch 2.9.1, and an AMD Radeon RX 9070 XT under WSL2. Its
+training resumed after pauses. The fixed 1D runs used BF16 autocast on the
+same GPU and ran without training pauses. The summaries describe separate
+execution setups, so these details should be checked against the original
+run configurations when reproducing the comparison.
+
+The documented unpadded 2D run also resumed after an interruption. Its
+summary states that model, optimizer, and schedule were restored, but the
+random-number state and data-shuffling position were not; its subsequent
+batch order therefore differed from an uninterrupted run. For padded 2D, the
+summary describes a separate training interface that restored additional
+state. These details matter when comparing runs because checkpoint resumption
+can change the sequence of training batches, even when nominal hyperparameters
+match.
+
+\begin{figure}[t]
+  \centering
+  \begin{tabular}{c}
+    \fbox{\parbox{0.78\linewidth}{\centering
+      Grayscale image $\rightarrow$ CNN residual blocks
+      $\rightarrow$ feature grid}} \\[2pt]
+    $\downarrow$ \\[2pt]
+    \fbox{\parbox{0.78\linewidth}{\centering
+      Add image positions: 1D flattened index \textbf{or}
+      2D row and column}} \\[2pt]
+    $\downarrow$ \\[2pt]
+    \fbox{\parbox{0.78\linewidth}{\centering
+      Transformer decoder: causal token self-attention and
+      cross-attention to the image grid}} \\[2pt]
+    $\downarrow$ \\[2pt]
+    \fbox{\parbox{0.78\linewidth}{\centering
+      Predicted \LaTeX{} token sequence}}
+  \end{tabular}
+  \caption{Model architecture. The decoder takes a token prefix and attends to
+  the encoded image grid to predict the next token. The padded 1D and 2D
+  variants differ in the positional encoding added to the grid.}
+  \label{fig:architecture}
+\end{figure}
+
+\section{Results}
+
+We evaluate the selected checkpoints by greedy decoding, with a maximum of
+300 generated tokens. Exact match requires the complete predicted token
+sequence to equal the reference. We also report corpus BLEU-4 and mean token
+edit distance normalized by reference length. Higher exact match and BLEU
+are better; lower normalized edit distance is better.
+
+Greedy decoding begins with the start token and repeatedly selects the
+highest-scoring next token until the end token is generated or the length
+limit is reached. It does not explore alternative sequences. Exact match is
+strict: one incorrect token makes the whole formula incorrect. BLEU-4
+\citep{papineni2002} measures corpus-level overlap of token sequences up to
+four tokens and can give partial credit when an expression is not an exact
+match. Normalized edit distance counts token insertions, deletions, and
+substitutions, divides each formula's distance by its reference length, and
+then averages across formulas.
+
+The three metrics answer different questions. Exact match measures whether
+the reference sequence was recovered in full; BLEU and edit distance provide
+information about partial similarity. None alone demonstrates that an output
+is mathematically equivalent to its reference. In particular, a small
+number of token errors can alter meaning, and two different \LaTeX{}
+sequences can render similarly.
+
+For $N$ evaluated formulas with predictions $\hat{\mathbf{y}}_n$ and
+references $\mathbf{y}_n$, the exact-match and normalized edit-distance
+scores are
+\begin{equation}
+  \mathrm{EM} = \frac{1}{N}\sum_{n=1}^{N}
+  \mathbf{1}[\hat{\mathbf{y}}_n=\mathbf{y}_n],
+  \qquad
+  \mathrm{NED} = \frac{1}{N}\sum_{n=1}^{N}
+  \frac{d(\hat{\mathbf{y}}_n,\mathbf{y}_n)}{|\mathbf{y}_n|},
+  \label{eq:metrics}
+\end{equation}
+where $d$ is token-level Levenshtein distance. Normalizing within each
+formula before averaging gives each formula one contribution to NED rather
+than weighting the average directly by reference length. Since insertions
+can make the distance exceed the reference length, the normalized distance
+is not necessarily bounded above by one. The scores in Table~\ref{tab:results}
+use the complete cleaned test set, including the long-reference group.
+
+Table~\ref{tab:results} summarizes the recorded test results. The fixed 1D
+values are the mean and sample standard deviation over three seeds; each 2D
+value is from one seed. The 2D no-padding model changes convolution padding
+and is therefore not a positional-encoding-only comparison with the 1D
+baseline.
+
+\begin{table}[t]
+  \caption{Recorded test results on 10,284 cleaned formulas. The fixed 1D
+  row summarizes three seeds; the 2D rows each report one seed.}
+  \label{tab:results}
+  \centering
+  \begin{tabular}{lccc}
+    \toprule
+    Model & Exact (\%) & BLEU-4 & Edit distance \\
+    \midrule
+    1D, padded & $13.81 \pm 0.24$ & $72.88 \pm 1.13$ & $0.309 \pm 0.012$ \\
+    2D, padded & 30.52 & 84.55 & 0.1225 \\
+    2D, no padding & 28.96 & 83.05 & 0.1444 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The three fixed 1D seeds achieved exact match rates of 13.94\%, 13.54\%,
+and 13.96\%, respectively. The padded 2D run correctly reproduced 3,139 of
+the 10,284 test references. Its exact match exceeds the fixed 1D mean by
+16.71 percentage points. The unpadded 2D run obtained 28.96\% exact match:
+1.56 points below the padded 2D run. As each 2D variant has only one reported
+seed and their setups differ, these differences do not quantify uncertainty
+or isolate the effect of convolution padding.
+
+Figure~\ref{fig:training-curve} shows the padded 2D run's training and
+validation losses. Its validation loss decreased from 1.6700 in epoch 1 to
+0.1482 in epoch 20, its selected checkpoint. Its teacher-forced validation
+token accuracy at that checkpoint was 95.85\%; this is not directly
+comparable to whole-sequence exact match under greedy decoding.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figures/training_curve.pdf}
+  \caption{Training and validation cross-entropy per non-padding token for
+  the padded 2D run, seed 0, on a logarithmic vertical scale. Values are
+  taken from the recorded epoch summary; the lowest validation loss occurs
+  at epoch 20.}
+  \label{fig:training-curve}
+\end{figure}
+
+Table~\ref{tab:length} reports exact match by reference length. For both
+the fixed 1D average and the padded 2D run, exact match declines across the
+reported length groups. The table compares three 1D seeds with one 2D seed,
+and does not control for the run differences described below.
+
+\begin{table}[t]
+  \caption{Recorded test exact match by reference length. Fixed 1D values
+  are means over three seeds; padded 2D values are from seed 0.}
+  \label{tab:length}
+  \centering
+  \begin{tabular}{lrrr}
+    \toprule
+    Reference tokens & Formulas & 1D exact (\%) & 2D exact (\%) \\
+    \midrule
+    1--30   & 1,421 & 41.9 & 56.7 \\
+    31--60  & 4,341 & 17.1 & 39.5 \\
+    61--90  & 2,526 & 3.2  & 20.3 \\
+    91--150 & 1,640 & 0.3  & 6.4 \\
+    151+    & 356   & 0.0  & 0.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The original 1D runs used the batch-width-dependent positions described in
+Section~\ref{sec:model}. Their documented mean exact match was 11.53\%, compared with
+13.81\% for the fixed 1D runs; mean BLEU rose from 66.54 to 72.88. These
+are results from distinct sets of runs, with differences in execution and
+precision as well as the position fix. They demonstrate that the earlier
+numbers should not be substituted for the fixed baseline, but do not by
+themselves establish that every part of the change in score was caused by
+the fix.
+
+The summaries also report the number of predictions reaching the 300-token
+limit: 170, 216, and 201 for the three fixed 1D seeds, and 111 for the
+unpadded 2D seed. A prediction at the limit indicates that decoding reached
+its maximum allowed length; it is not, on its own, evidence of why the
+decoder failed to stop. The padded 2D summary does not report this count.
+
+Table~\ref{tab:checkpoints} records the selected epochs and validation
+scores for the available runs. The fixed 1D seeds reached similar validation
+losses, and the selected epochs were near the end of training. The padded
+2D checkpoint was selected at epoch 20, while the unpadded 2D checkpoint
+was selected at epoch 18. These validation scores provide information about
+the selection process, but they are not test scores and cannot replace the
+greedy-decoding results in Table~\ref{tab:results}.
+
+\begin{table}[t]
+  \caption{Selected checkpoints and teacher-forced validation scores reported
+  for the fixed 1D and 2D runs. Each row represents one seed.}
+  \label{tab:checkpoints}
+  \centering
+  \begin{tabular}{lrrr}
+    \toprule
+    Run & Best epoch & Validation loss & Token accuracy (\%) \\
+    \midrule
+    1D padded, seed 0 & 19 & 0.2497 & 92.41 \\
+    1D padded, seed 1 & 20 & 0.2497 & 92.42 \\
+    1D padded, seed 2 & 19 & 0.2513 & 92.50 \\
+    2D padded, seed 0 & 20 & 0.1482 & 95.85 \\
+    2D unpadded, seed 0 & 18 & 0.1740 & 95.26 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% Add successful and unsuccessful predictions after obtaining the run outputs.
+
+\section{Discussion}
+\label{sec:discussion}
+
+The recorded padded 2D run has higher exact match and BLEU and lower
+normalized edit distance than the three-seed fixed 1D average. This is an
+observed difference between these runs, not a definitive estimate of the
+effect of 2D position alone: only one padded 2D seed is available, and the
+run summaries document differences in validation and test batch-width
+handling and execution setup. Additional matched runs are needed to measure
+the variability of the 2D model and strengthen the comparison.
+
+The results show why both whole-sequence and partial-match measures are
+useful. The padded 2D run has a BLEU-4 score of 84.55 but exact match of
+30.52\%. These quantities use different aggregation rules and scales, so
+their numerical difference is not a direct error rate. Together they
+indicate that substantial token overlap can coexist with a much smaller
+fraction of fully correct reference sequences. The fixed 1D runs show the
+same distinction: their mean BLEU is 72.88 while mean exact match is 13.81\%.
+
+All reported models obtained 0\% exact match on the 356 test formulas longer
+than 150 tokens. The training and validation length limit is a relevant
+difference between that group and the formulas used for training, but the
+available results do not establish why these long formulas failed.
+
+The length groups also illustrate the cumulative difficulty of whole-formula
+recovery. For padded 2D, exact match declines from 56.7\% on references of
+1--30 tokens to 6.4\% on references of 91--150 tokens. The mean fixed 1D
+scores for those groups are 41.9\% and 0.3\%, respectively. Length may
+correlate with several other properties, including expression complexity;
+these aggregate groups do not identify which properties caused individual
+errors. Inspecting predictions and separating fractions, scripts, and arrays
+would be needed to test the original structural hypothesis.
+
+For the padded 2D run, the combined predicted length for the 356 long
+references was 0.88 times their combined reference length. For the unpadded
+2D run, the corresponding ratio was 0.94. These are aggregate length ratios,
+not per-formula exact-match rates: a ratio close to one does not mean that
+the predicted tokens or their ordering are correct. Both runs had zero exact
+matches in this group. The summaries do not establish whether truncation,
+early end tokens, other errors, or a mixture of these explains the results.
+
+The positional-encoding comparison is also sensitive to implementation
+details. For example, suppose an image has a valid grid width of 20 but is
+batched with a wider image whose padded grid width is 40. Using zero-based
+rows, in row 1, column $j$, the corrected 1D index is $20+j$, whereas the
+earlier batch-width index would be $40+j$. The first row would not reveal that
+discrepancy.
+This example illustrates the indexing issue; it is not a measured model
+prediction. Testing the same image with different batch companions is useful
+for detecting such unintended dependence before training or evaluation.
+
+\section{Limitations}
+
+The reported evaluation uses a single dataset and does not establish
+performance on handwriting, other fonts, or noisy photographs. Exact token
+match also treats different token sequences as incorrect even if they render
+equivalently. The reported summaries do not provide a structure-specific
+breakdown or a comparison after removing train--test duplicates, so they do
+not establish which mathematical structures benefit most or how overlap
+affects the scores. Further evaluation on those subsets and with additional
+seeds would address these gaps.
+
+The run summaries, rather than the original checkpoints and prediction files,
+are the source of the reported numbers here. The summaries describe run
+interruptions and differences in batch-width handling, but they are not a
+substitute for checking the complete configuration and code used in each
+run. Reproducing the comparison requires retaining those artifacts and
+recording the exact data split, vocabulary, code version, and decoding
+settings. Additional matched 2D seeds would make it possible to report
+variation on both sides of the comparison.
+
+Another limitation is that this study reports token-based similarity rather
+than an image-rendering comparison. Distinct but visually equivalent markup
+may be counted as an error under exact match, while a high overlap score can
+still accompany an important mathematical mistake. A follow-up could render
+predictions and compare them with the input, while separately documenting
+rendering failures and retaining token-based scores. Examples of successful
+and unsuccessful predictions would help interpret those measures, but the
+original prediction files are needed to select and verify them.
+
+\section{Ethical considerations}
+
+An incorrect conversion can change mathematical meaning: for example,
+dropping a minus sign or confusing a superscript with a subscript may mislead
+a reader. This is particularly consequential if the output is used with
+assistive technology and the reader cannot readily check the original image.
+The system should therefore not be treated as a guaranteed transcription.
+Dataset and presentation differences may also cause uneven performance across
+users; evaluation on additional fonts and input conditions is needed before
+claiming broader accessibility.
+
+The dataset consists of formulas derived from existing documents, so
+provenance and permitted use should also be checked before redistributing
+data or deploying a trained system. Reporting the source is distinct from
+redistributing the dataset itself. A practical interface could show the
+source image alongside a rendered prediction and make correction possible,
+but this would not eliminate the need for accessible review by users who
+cannot inspect the image visually.
+
+\section{Conclusion}
+
+The recorded experiments compare 1D and 2D image-feature positions in an
+image-to-\LaTeX{} system. The padded 2D run outperformed the fixed 1D runs
+on the reported test metrics, but the available runs differ in setup and
+seed count. Matched experiments and analysis by formula structure are needed
+before attributing the observed gap solely to positional encoding.
+
+\begin{thebibliography}{9}
+
+\bibitem[Deng et~al.(2017)Deng, Kanervisto, Ling, and Rush]{deng2017}
+Yuntian Deng, Anssi Kanervisto, Jeffrey Ling, and Alexander M. Rush.
+\newblock Image-to-markup generation with coarse-to-fine attention.
+\newblock In \emph{Proceedings of the 34th International Conference on Machine Learning},
+  volume~70 of \emph{Proceedings of Machine Learning Research}, pages 980--989, 2017.
+\newblock \url{https://proceedings.mlr.press/v70/deng17a.html}.
+
+\bibitem[He et~al.(2016)He, Zhang, Ren, and Sun]{he2016}
+Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+\newblock Deep residual learning for image recognition.
+\newblock In \emph{Proceedings of the IEEE Conference on Computer Vision and
+  Pattern Recognition}, pages 770--778, 2016.
+\newblock \url{https://openaccess.thecvf.com/content_cvpr_2016/html/He_Deep_Residual_Learning_CVPR_2016_paper.html}.
+
+\bibitem[Papineni et~al.(2002)Papineni, Roukos, Ward, and Zhu]{papineni2002}
+Kishore Papineni, Salim Roukos, Todd Ward, and Wei-Jing Zhu.
+\newblock BLEU: a method for automatic evaluation of machine translation.
+\newblock In \emph{Proceedings of the 40th Annual Meeting of the Association
+  for Computational Linguistics}, pages 311--318, 2002.
+\newblock \url{https://aclanthology.org/P02-1040/}.
+
+\bibitem[Vaswani et~al.(2017)Vaswani, Shazeer, Parmar, Uszkoreit, Jones, Gomez, Kaiser, and Polosukhin]{vaswani2017}
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones,
+  Aidan~N. Gomez, \L{}ukasz Kaiser, and Illia Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems}, volume~30, 2017.
+\newblock \url{https://papers.nips.cc/paper_files/paper/2017/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html}.
+
+\bibitem[Wang and Liu(2020)]{wang2020}
+Zelun Wang and Jyh-Charn Liu.
+\newblock Translating math formula images to \LaTeX{} sequences using deep
+  neural networks with sequence-level training.
+\newblock \emph{International Journal on Document Analysis and Recognition},
+  24:63--75, 2021. Published online in 2020.
+\newblock \url{https://doi.org/10.1007/s10032-020-00360-2}.
+
+\end{thebibliography}
+
+\end{document}
