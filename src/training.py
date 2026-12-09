@@ -10,6 +10,7 @@ Padded image columns are always masked out of cross-attention.
 from __future__ import annotations
 
 import json
+import hashlib
 import math
 import os
 import random
@@ -111,7 +112,11 @@ def make_loader(
     seed: int,
     num_workers: int,
     max_tokens: int | None,
+    *,
+    width_multiple: int | None = None,
 ) -> DataLoader:
+    if width_multiple is None:
+        width_multiple = cfg["data"].get("pad_width_multiple", 1)
     dataset = FormulaDataset(
         records, vocab, image_height=cfg["data"]["image_height"], max_formula_tokens=max_tokens
     )
@@ -124,7 +129,7 @@ def make_loader(
         collate_fn=partial(
             collate_formula_batch,
             pad_id=vocab.pad_id,
-            width_multiple=cfg["data"].get("pad_width_multiple", 1),
+            width_multiple=width_multiple,
         ),
         num_workers=num_workers,
         persistent_workers=num_workers > 0,
@@ -172,7 +177,8 @@ def save_checkpoint(path: Path, model, optimizer, scheduler, epoch, best_val, cf
             "epoch": epoch,
             "best_val": best_val,
             "cfg": cfg,
-            "args": vars(args),
+            "args": {key: str(value) if isinstance(value, Path) else value
+                     for key, value in vars(args).items()},
             "vocab_tokens": list(vocab.tokens),
         },
         path,
@@ -182,6 +188,16 @@ def save_checkpoint(path: Path, model, optimizer, scheduler, epoch, best_val, cf
 # ----------------------------------------------------------------------------- main loop
 def train(args) -> Path:
     cfg = load_config(args.config)
+    model_cfg = cfg["model"]
+    if getattr(args, "asym_pool", False):
+        model_cfg["pool_sizes"] = [[2, 2], [2, 2], [1, 2]]
+        model_cfg["attention_row_pool"] = 2
+    if getattr(args, "encoder_self_attention", False):
+        model_cfg["encoder_self_attention"] = True
+    init_checkpoint = getattr(args, "init_checkpoint", None)
+    checkpoint_width = getattr(args, "checkpoint_encoder_width", 0)
+    if checkpoint_width < 0:
+        raise ValueError("checkpoint encoder width must be nonnegative")
     if args.data_root:
         cfg["data"]["root"] = args.data_root
     tcfg = cfg["train"]
@@ -212,23 +228,48 @@ def train(args) -> Path:
     val_loader = make_loader(
         val_records, vocab, cfg, batch_size, False, args.seed,
         args.num_workers, cfg["data"]["max_train_len"],
+        width_multiple=1 if init_checkpoint else None,
     )
+    # Keep DataLoader's worker seeds separate from model dropout during fine-tuning.
+    if init_checkpoint:
+        train_loader.generator = torch.Generator().manual_seed(args.seed + 1000)
+        val_loader.generator = torch.Generator().manual_seed(args.seed + 2000)
 
     model = ImageToLatex.from_config(
         cfg, len(vocab.tokens), pad_idx=vocab.pad_id, pe=args.pe,
         conv_padding=args.conv_padding,
-    ).to(device)
+    )
+    if init_checkpoint and not args.resume:
+        source = torch.load(init_checkpoint, map_location="cpu", weights_only=False)
+        if tuple(source["vocab_tokens"]) != vocab.tokens:
+            raise ValueError("Initial checkpoint vocabulary does not match the training vocabulary")
+        if "dataset_signature" in source:
+            split_contents = {name: [(row.image_id, row.formula) for row in records[name]]
+                              for name in ("train", "validation")}
+            fingerprint = hashlib.sha256(json.dumps(split_contents, ensure_ascii=False).encode()).hexdigest()
+            if fingerprint != source["dataset_signature"]:
+                raise ValueError("Initial checkpoint training/validation data does not match")
+        model.load_state_dict(source["model"], strict=True)
+        del source
+    model.to(device)
     n_params = sum(p.numel() for p in model.parameters())
     optimizer = torch.optim.Adam(model.parameters(), lr=peak_lr)
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda s: lr_factor(s, warmup))
 
     name = run_name(args.pe, args.conv_padding, args.seed)
+    if model_cfg.get("pool_sizes"):
+        name += "_pool" + "-".join(f"{h}x{w}" for h, w in model_cfg["pool_sizes"])
+    if model_cfg.get("encoder_self_attention"):
+        name += "_encsa"
+    if init_checkpoint:
+        name += "_warm"
     run_dir = Path(tcfg["out_dir"]) / "runs" / name
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps({"cfg": cfg, "args": vars(args)}, indent=2))
 
     start_epoch, best_val = 0, float("inf")
     last_path = run_dir / "last.pt"
+    if args.resume and init_checkpoint and not last_path.is_file():
+        raise FileNotFoundError(f"No checkpoint to resume at {last_path}")
     if args.resume and last_path.is_file():
         ckpt = torch.load(last_path, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model"])
@@ -236,6 +277,7 @@ def train(args) -> Path:
         scheduler.load_state_dict(ckpt["scheduler"])
         start_epoch, best_val = ckpt["epoch"] + 1, ckpt["best_val"]
         print(f"resumed from epoch {start_epoch}", flush=True)
+    (run_dir / "config.json").write_text(json.dumps({"cfg": cfg, "args": vars(args)}, default=str, indent=2))
 
     print(
         f"run={name} device={device} params={n_params:,} vocab={len(vocab.tokens)} "
@@ -247,9 +289,12 @@ def train(args) -> Path:
     step = start_epoch * len(train_loader)
     model.train()
     for epoch in range(start_epoch, epochs):
+        if init_checkpoint:
+            train_loader.batch_sampler.epoch = epoch
         t0 = time.time()
         run_loss = run_tokens = 0.0
         for batch in train_loader:
+            model.encoder.checkpoint_blocks = 0 < checkpoint_width <= batch["images"].size(-1)
             loss_sum, _, n_tok = forward_batch(
                 model, batch, device, vocab.pad_id, args.amp
             )

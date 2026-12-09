@@ -1,5 +1,7 @@
 # Does Layout Matter? Isolating the Effect of 2D Positional Encoding on Image-to-LaTeX Recognition
 
+The combined experiment adds asymmetric pooling, visual self-attention, and cached beam decoding. See [the combined results and reproduction commands](docs/results_combined.md).
+
 CSC413 final project · University of Toronto Mississauga
 
 **Team:** Rahul Guru Kiran · Du Cheng · Manvir Khosa · George Ghobros
