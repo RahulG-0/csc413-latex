@@ -1,5 +1,8 @@
 # Results: 1D positional encoding, with conv padding (seeds 0, 1, 2)
 
+> **Superseded.** These runs used a 1D position bug: positions depended on the padded batch width, not each image's own width. Use [results_1d_pad_fixed.md](results_1d_pad_fixed.md) for the 1D results. Kept for reference.
+
+
 Run names: `1d_pad_seed0`, `1d_pad_seed1`, `1d_pad_seed2` (averaged across 3 seeds).
 
 ## Test set (10,284 cleaned formulas)

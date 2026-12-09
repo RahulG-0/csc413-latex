@@ -1,43 +1,42 @@
 # Does Layout Matter? Isolating the Effect of 2D Positional Encoding on Image-to-LaTeX Recognition
 
-The combined experiment adds asymmetric pooling, visual self-attention, and cached beam decoding. See [the combined results and reproduction commands](docs/results_combined.md).
+CSC413 final project, University of Toronto Mississauga
 
-CSC413 final project · University of Toronto Mississauga
+**Team:** Rahul Guru Kiran, Du Cheng, Manvir Khosa, George Ghobros
 
-**Team:** Rahul Guru Kiran · Du Cheng · Manvir Khosa · George Ghobros
+**Report:** [latex-template/paper.pdf](latex-template/paper.pdf)
 
-## Summary
+Image-to-LaTeX recognition takes an image of a printed formula and generates its LaTeX tokens. We compare a 2D (row and column) positional encoding of the CNN feature grid with a 1D encoding of the flattened grid, using the same CNN encoder and Transformer decoder.
 
-Image-to-LaTeX recognition takes a greyscale image of a printed formula and generates the LaTeX token sequence that renders it. Math is two-dimensional (`x^2` vs `x_2` differ only in vertical position), and recent models add a 2D positional encoding (PE) to image features, but always alongside other architectural changes. We run a **controlled ablation** that changes only the positional encoding.
+## Results
 
-**Question:** holding everything else fixed, does encoding the row and column of each image feature improve recognition, and for which kinds of formulas?
+Test set: 10,284 formulas from the IM2LaTeX-100K Kaggle mirror (train 75,275, validation 8,370). Greedy decoding unless noted.
 
-## Approach
+| Model | Seeds | Exact match | BLEU-4 | Edit distance | Details |
+|---|---|---|---|---|---|
+| 1D, padded (corrected) | 3 | 13.81% ± 0.24 | 72.88 | 0.309 | [docs](docs/results_1d_pad_fixed.md) |
+| 2D, padded | 1 | 30.52% | 84.55 | 0.123 | [docs](docs/results_2d_pad.md) |
+| 2D, no convolution padding | 1 | 28.96% | 83.05 | 0.144 | [docs](docs/results_2d_nopad.md) |
+| Final model: 2D + visual self-attention + asymmetric pooling, beam-4 | 1 | 35.64% | 85.68 | 0.094 | [docs](docs/results_combined.md) |
 
-Dataset: [IM2LaTeX-100K](https://www.kaggle.com/datasets/shahrukhkhan/im2latex100k) (Deng et al., 2017), Kaggle mirror. Train/val/test: 75,275 / 8,370 / 10,355 pairs.
+- 2D more than doubles exact match compared with 1D.
+- The 2D lead also appears on formulas with no fractions, scripts or arrays, so we did not find that it is limited to vertical structure.
+- No model gets any of the 356 test formulas over 150 tokens exactly right.
+- The final model changes several things at once (including 8 more training epochs), so it does not isolate any one of them.
 
-| Component | Setup (identical in both models) |
-|---|---|
-| Encoder | CNN, 3 residual blocks (64/128/256 ch), 2x2 max-pool each, so a 64x256 image gives an 8x32 grid, d = 256 |
-| Decoder | Transformer, 3 layers, 8 heads, d = 256, FFN 1024, dropout 0.1, cross-attention to image grid |
-| Training | Teacher forcing, cross-entropy, Adam (peak LR 3e-4, 4k warm-up, inverse-sqrt decay), 20 epochs, batch 32, 3 seeds |
-| Decoding | Greedy, up to 300 tokens |
+Beam search and pooling comparison: [docs/results_beam_search_and_pooling](docs/results_beam_search_and_pooling). Those runs used the code on the `feat/beam_search` branch; main has a cached version of the same search, and we have not rerun that table with it.
 
-**The only difference** is how the feature grid gets positions (fixed sinusoidal, so same parameter count):
+## Reproducing the analysis tables
 
-- **Full model (2D):** `[PE_row(i) ; PE_col(j)]`, with half the dimensions for the row and half for the column.
-- **Baseline (1D):** flatten the grid and use `PE(k)` with `k = i*W' + j`, so vertical neighbours end up `W'` apart.
+After `scripts/evaluate.py` has written `predictions_test.jsonl` for a run:
 
-## Evaluation
+```bash
+# structure groups, train/test duplicates and error analysis (several runs are averaged)
+python scripts/analyze_predictions.py --data-root data --runs results/runs/1d_pad_seed0 results/runs/1d_pad_seed1 results/runs/1d_pad_seed2
+python scripts/analyze_predictions.py --data-root data --runs results/runs/2d_nopad_seed0
+```
 
-- BLEU-4, normalized token edit distance, exact match
-- Exact match broken down by structure: fractions, superscripts/subscripts, arrays, none, and by count of vertical constructs
-- Results with and without the 83 test formulas that also appear in train
-- Long test formulas (>150 tokens, 356 of them) reported separately
-- If time allows: rendered-image comparison and cross-attention visualizations
-
-**Hypothesis:** the 2D model's advantage grows with the amount of vertical structure.
-
+Trained weights and prediction files are not stored in git. The final model's reproduction commands are in [docs/results_combined.md](docs/results_combined.md).
 ## Preprocessing summary
 
 Remove blank formulas and rows whose image is missing, whitespace-tokenize formulas, and build the vocabulary from training tokens only (minimum count 5; other tokens map to `<unk>`; reserved `<pad>`, `<bos>`, `<eos>`, and `<unk>`). Crop near-white image margins, resize to height 64 with aspect ratio kept, pad image widths within batches (optionally using width buckets), and scale grayscale pixels to `[0, 1]`.
@@ -48,9 +47,9 @@ Remove blank formulas and rows whose image is missing, whitespace-tokenize formu
 .devcontainer/   Codespaces / dev container config
 configs/         shared config (splits, vocab, hyperparameters) used by both models
 latex-template/  NeurIPS 2026 template and project paper (paper.tex)
-src/data/        loading, tokenization, vocab, image preprocessing, batching   (George)
-src/models/      CNN encoder, positional encodings, Transformer decoder        (Manvir, Rahul)
-src/eval/        decoding, metrics, per-structure subsets, visualizations      (Du)
+src/data/        loading, tokenization, vocab, image preprocessing, batching
+src/models/      CNN encoder, positional encodings, Transformer decoder
+src/eval/        decoding, metrics, per-structure subsets, visualizations
 scripts/         train / evaluate entry points
 tests/           shape and sanity tests
 data/            dataset goes here (git-ignored)
@@ -140,45 +139,22 @@ The model (`src/models/`) has two switches; everything else is identical across 
 |---|---|---|---|
 | `2d_pad_seed*` | `--pe 2d` | 2D `[PE(row); PE(col)]` | 3x3 convs with padding (base model, 64x256 image -> 8x32 grid) |
 | `2d_nopad_seed*` | `--pe 2d --no-conv-padding` | 2D | valid 3x3 convs, no padding (64x256 -> 4x28 grid) |
-| `1d_pad_seed*` | `--pe 1d` | 1D `PE(i*W' + j)` | with padding |
+| `1d_pad_seed*` | `--pe 1d` | 1D `PE(i*w + j)`, w = each image's own grid width | with padding |
 
 Padded image columns are always masked out of cross-attention. Training uses teacher forcing and cross-entropy (pad ignored), Adam with linear warm-up and inverse-sqrt decay, gradient clipping at 1.0, and keeps the checkpoint with the lowest validation loss.
-
-### Current work split
-
-| Person | Variant / area |
-|---|---|
-| George | dataset pipeline |
-| Du | base model: 2D PE with conv padding |
-| Rahul | 2D PE without conv padding |
-| Manvir | 1D PE model |
 
 ### Training on a Windows + AMD GPU
 
 Native Windows ROCm hung inside MIOpen (conv/batch-norm) on an RX 9070 XT. WSL2 (Ubuntu 24.04) with ROCm 6.4 worked: create a venv there, `pip install torch torchvision --index-url https://download.pytorch.org/whl/rocm6.4`, then replace `torch/lib/libhsa-runtime64.so` with `/opt/rocm/lib/libhsa-runtime64.so.1.*` so `torch.cuda.is_available()` is `True`. Reading images through `/mnt/c` is slow; copy `data/` into the WSL filesystem and pass `--data-root`.
 
 The data audit reports skipped rows, split sizes, token-length statistics, train/test formula overlap, and the number of training formulas over the configured length limit. It writes the training-only vocabulary, a train/test duplicate CSV, and an EDA histogram figure under `results/`. `FormulaDataset` and `collate_formula_batch` in `src/data/` provide preprocessed image/token batches; `WidthBucketBatchSampler` is available to reduce width-padding waste.
-## Team roles
 
-| Role | Owner | Scope |
-|---|---|---|
-| Data and setup | George | loading, cleaning, tokenization, vocab, preprocessing, duplicate check, EDA figures |
-| Encoder and PEs | Manvir | CNN encoder, 1D and 2D encodings, shape tests, Figure 2 |
-| Decoder and training | Rahul | Transformer decoder, training loop, checkpoints, all training runs |
-| Evaluation and analysis | Du | decoding, metrics, per-structure subsets, attention visualizations, results figures |
+## Contributions
 
-Weekly sync: Sundays 7:00–8:00 pm on Discord.
-
-## Timeline
-
-| Week | Dates | Milestone |
-|---|---|---|
-| 1 | Nov 3–9 | Data pipeline and vocab; encoder with both encodings; decoder skeleton |
-| 2 | Nov 10–16 | End-to-end training on a small subset; metric code; apply proposal feedback |
-| 3 | Nov 17–22 | Full training runs for both models; per-structure evaluation scripts |
-| 4 | Nov 23–28 | Remaining seeds; results tables; attention visualizations |
-| 5 | Nov 29–Dec 1 | Write and revise final report |
-
+- **Rahul Guru Kiran:** model, training and evaluation code; unpadded 2D run; 1D position fix and corrected 1D runs; structure and duplicate analyses; report revision
+- **Du Cheng:** padded 2D run; visual self-attention and the final combined model
+- **Manvir Khosa:** original 1D runs; beam search and asymmetric pooling
+- **George Ghobros:** data pipeline; model improvement research; report draft
 ## Ethical considerations (brief)
 
 - **Reliability for accessibility:** a dropped minus sign or a subscript turned superscript can mislead a blind reader, so we report exact match alongside BLEU and would show rendered output next to the input.

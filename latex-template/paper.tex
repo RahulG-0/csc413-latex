@@ -450,30 +450,31 @@ match from 13.81\% to 13.68\% and unpadded 2D from 28.96\% to 28.80\%.
 \begin{figure}[htbp]
   \centering
   \small
-  \begin{tabular}{@{}p{0.97\linewidth}@{}}
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{@{}llc@{}}
     \toprule
-    \textbf{(a) Both correct}\\[2pt]
-    \includegraphics[height=6mm]{figures/example_both_correct.png}\\
-    {\scriptsize\verb|\int d t d ^ { 3 } x \bar { \lambda } \partial ^ { \mu } \gamma _ { \mu } \lambda ,|}\\
+    & Formula & Exact match \\
     \midrule
-    \textbf{(b) Only 2D correct}\\[2pt]
-    \includegraphics[height=8mm]{figures/example_only_2d.png}\\
-    {\scriptsize Reference and 2D:
-    \verb|B = F _ { 1 2 } = \frac { \partial A _ { 2 } } { \partial x } ,|}\\
-    {\scriptsize 1D (repeats a term):
-    \verb|B = F _ { 1 2 } = F _ { 1 2 } = \frac { \partial A _ { 2 } } { \partial x } ,|}\\
+    \multicolumn{3}{@{}l}{\textbf{(a) Both correct}} \\
+    Input image & \raisebox{-0.4\height}{\includegraphics[height=7mm]{figures/example_both_correct.png}} & \\
+    1D and 2D & $\displaystyle \int d t d^{3} x \bar{\lambda} \partial^{\mu} \gamma_{\mu} \lambda ,$ & yes \\
     \midrule
-    \textbf{(c) Both marked wrong}\\[2pt]
-    \includegraphics[height=8mm]{figures/example_both_wrong.png}\\
-    {\scriptsize Reference:
-    \verb|F _ { a b } = { \frac { 1 } { 2 } } \epsilon _ { a b c d } F ^ { c d }|}\\
-    {\scriptsize 1D and 2D:
-    \verb|F _ { a b } = \frac { 1 } { 2 } \epsilon _ { a b c d } F ^ { c d }|}\\
+    \multicolumn{3}{@{}l}{\textbf{(b) Only 2D correct}} \\
+    Input image & \raisebox{-0.4\height}{\includegraphics[height=9mm]{figures/example_only_2d.png}} & \\
+    1D & $\displaystyle B = F_{12} = \textcolor{red}{F_{12} =} \frac{\partial A_{2}}{\partial x} ,$ & no \\
+    2D & $\displaystyle B = F_{12} = \frac{\partial A_{2}}{\partial x} ,$ & yes \\
+    \midrule
+    \multicolumn{3}{@{}l}{\textbf{(c) Both marked wrong}} \\
+    Input image & \raisebox{-0.4\height}{\includegraphics[height=9mm]{figures/example_both_wrong.png}} & \\
+    1D and 2D & $\displaystyle F_{ab} = \frac{1}{2} \epsilon_{abcd} F^{cd}$ & no \\
     \bottomrule
   \end{tabular}
-  \caption{Examples from 1D (seed 0) and unpadded 2D. For each case we took the
-  first test formula with 20--32 tokens, no array, and a fraction or
-  superscript. In (c), the predictions omit only a pair of grouping braces.}
+  \caption{Examples from 1D (seed 0) and unpadded 2D, showing each input image
+  and the predicted markup as typeset. For each case we took the first test
+  formula with 20--32 tokens, no array, and a fraction or superscript. In (b),
+  1D repeats a term (red). In (c), the predictions look right but omit a pair of
+  grouping braces around the fraction, so they do not match the reference
+  tokens.}
   \label{fig:examples}
 \end{figure}
 
