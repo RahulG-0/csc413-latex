@@ -31,9 +31,9 @@ encoding or a 1D encoding of the flattened feature grid. On 10,284 IM2LaTeX-100K
 test formulas, the padded 2D model reached 30.52\% exact match (one seed),
 compared with $13.81 \pm 0.24\%$ for the 1D model (three seeds). A 2D model also
 led on formulas with no fractions, scripts, or arrays, so our results do not show
-that the advantage is limited to vertical structure. In follow-up experiments,
-adding visual self-attention, asymmetric pooling, further training, and beam
-search gave 35.64\% exact match.
+that the advantage is limited to vertical structure. Our final model, which adds
+visual self-attention, asymmetric pooling, further training, and beam search to
+the 2D model, reached 35.64\% exact match.
 \end{abstract}
 
 \section{Introduction}
@@ -314,8 +314,9 @@ We added a self-attention layer over the image features of the padded 2D model.
 We then changed the last pooling step from $2 \times 2$ to $1 \times 2$, giving
 a $16 \times 32$ grid with attention computed over an $8 \times 32$ pooled
 grid. This combined model was warm-started from the self-attention checkpoint
-and trained for eight more epochs. The checkpoint and decoder were chosen on
-768 validation formulas.
+and trained for eight more epochs. It is our final model: it brings together
+visual self-attention with the asymmetric pooling and beam search studied below.
+The checkpoint and decoder were chosen on 768 validation formulas.
 
 \begin{table}[t]
   \caption{Test results for the combined experiment.}
@@ -327,12 +328,12 @@ and trained for eight more epochs. The checkpoint and decoder were chosen on
     \midrule
     Padded 2D, greedy & 30.52 & 84.55 & 0.123 \\
     $+$ visual self-attention, greedy & 32.74 & 84.55 & 0.127 \\
-    Combined model, beam width 4 & 35.64 & 85.68 & 0.094 \\
+    Final combined model, beam width 4 & 35.64 & 85.68 & 0.094 \\
     \bottomrule
   \end{tabular}
 \end{table}
 
-The combined result is our highest test exact match (Table~\ref{tab:combined}).
+The final model has our highest test exact match (Table~\ref{tab:combined}).
 Compared with self-attention alone, 594 formulas became correct and 296 became
 incorrect, and exact match for 91--150 tokens rose from 6.59\% to 10.06\%.
 Self-attention alone gained 2.2 points, the same size as the difference between
@@ -345,9 +346,9 @@ In a separate set of runs, we compared greedy decoding with beam search (width
 4, length penalty 0.6), with and without $1 \times 2$ pooling in the last block
 (Table~\ref{tab:beam}). Beam search lowered edit distance in all four models
 but also lowered exact match. Asymmetric pooling alone did not improve exact
-match. The combined experiment used a different beam implementation and, on its
-validation sample, saw beam search raise exact match; we have not determined why
-the two differ.
+match. Our final model uses a cached implementation of the same search, and on
+its validation sample beam search raised exact match from 39.97\% to 41.15\%. We
+have not determined why the effect differs between these models.
 
 \begin{table}[t]
   \caption{Greedy and beam-4 test results for 2D models, one seed each.}
@@ -409,17 +410,19 @@ for non-commercial research and do not redistribute them.
 
 A 2D positional encoding more than doubled test exact match compared with a
 corrected 1D baseline (30.52\% versus 13.81\%). We did not find that the
-advantage is confined to formulas with vertical structure. Further changes to
-the model, training, and decoding reached 35.64\%, but long formulas remain
-largely unsolved.
+advantage is confined to formulas with vertical structure. Our final model,
+which combines further changes to the model, training, and decoding, reached
+35.64\%, but long formulas remain largely unsolved.
 
 \section*{Team contributions}
 
 \textbf{Rahul Guru Kiran:} model, training, and evaluation code; unpadded 2D
-run; 1D position correction and the corrected 1D runs.
-\textbf{Du Cheng:} padded 2D run; visual self-attention and combined
-experiments.
-\textbf{Manvir Khosa:} original 1D runs; beam search and pooling experiments.
+run; 1D position correction and the corrected 1D runs; structure and duplicate
+analyses; report revision.
+\textbf{Du Cheng:} padded 2D run; visual self-attention and the final combined
+model.
+\textbf{Manvir Khosa:} original 1D runs; beam search and asymmetric pooling,
+both used in the final model.
 \textbf{George Ghobros:} data pipeline; model improvement research; report
 draft.
 
